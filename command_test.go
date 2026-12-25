@@ -1,9 +1,11 @@
 package command_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 
+	gloo "github.com/gloo-foo/framework"
 	"github.com/gloo-foo/testable"
 	"github.com/gloo-foo/testable/assertion"
 	"github.com/gloo-foo/testable/run"
@@ -83,20 +85,30 @@ func TestPaste_SerialSingleLine(t *testing.T) {
 func TestPaste_SerialTableDriven(t *testing.T) {
 	tests := []struct {
 		name     string
-		opts     []any
+		opts     []command.Option
 		input    run.Input
 		expected []string
 	}{
-		{"tab two lines", []any{command.PasteSerial}, "a\nb\n", []string{"a\tb"}},
-		{"comma three lines", []any{command.PasteSerial, command.PasteDelimiter(",")}, "x\ny\nz\n", []string{"x,y,z"}},
+		{"tab two lines", []command.Option{command.PasteSerial}, "a\nb\n", []string{"a\tb"}},
+		{
+			"comma three lines",
+			[]command.Option{command.PasteSerial, command.PasteDelimiter(",")},
+			"x\ny\nz\n",
+			[]string{"x,y,z"},
+		},
 		{
 			"space delimiter",
-			[]any{command.PasteSerial, command.PasteDelimiter(" ")},
+			[]command.Option{command.PasteSerial, command.PasteDelimiter(" ")},
 			"hello\nworld\n",
 			[]string{"hello world"},
 		},
-		{"single line no join", []any{command.PasteSerial}, "solo\n", []string{"solo"}},
-		{"empty delimiter", []any{command.PasteSerial, command.PasteDelimiter("")}, "a\nb\nc\n", []string{"abc"}},
+		{"single line no join", []command.Option{command.PasteSerial}, "solo\n", []string{"solo"}},
+		{
+			"empty delimiter",
+			[]command.Option{command.PasteSerial, command.PasteDelimiter("")},
+			"a\nb\nc\n",
+			[]string{"abc"},
+		},
 		{"parallel passthrough", nil, "a\nb\nc\n", []string{"a", "b", "c"}},
 	}
 
@@ -133,4 +145,38 @@ func ExamplePaste_serialDelimiter() {
 	fmt.Print(output)
 	// Output:
 	// a,b;c,d
+}
+
+func TestPasteContract(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		input run.Input
+		cmd   gloo.Command[[]byte, []byte]
+		want  []string
+	}{
+		{"the last delimiter applies", "a\nb\n", command.Paste(command.PasteSerial, command.PasteDelimiter(","), command.PasteDelimiter(";")), []string{"a;b"}},
+		{"serial can be switched off", "a\nb\n", command.Paste(command.PasteSerial, command.PasteNoSerial), []string{"a", "b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 2 { // a command is reusable
+				got, err := testable.TestLines(tt.cmd, tt.input)
+				assertion.NoError(t, err)
+				assertion.Lines(t, got, tt.want)
+			}
+		})
+	}
+}
+
+// The output starts although the input has not ended.
+func TestPasteOutputsEachLineAsItArrives(t *testing.T) {
+	silent := gloo.Generate(t.Context(), func(ctx context.Context, send func([]byte) bool, _ func(error)) {
+		send([]byte("a"))
+		send([]byte("b"))
+		<-ctx.Done()
+	})
+	out := command.Paste().Execute(t.Context(), silent)
+	defer out.Discard()
+	first := <-out.Chan()
+	assertion.NoError(t, first.Error)
+	assertion.Equal(t, string(first.Value), "a", "first line")
 }

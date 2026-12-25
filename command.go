@@ -20,39 +20,25 @@ type lineIndex int
 //
 // In serial mode the whole stream collapses to one row whose lines are joined
 // by the delimiter list (cycled byte by byte). In the default (parallel) mode a
-// single input stream passes through unchanged: each line is its own row.
-func Paste(opts ...any) gloo.Command[[]byte, []byte] {
-	f := fold(opts)
-	join := joiner(delimiterFor(f))
-	return patterns.Accumulate(transform(f.isSerial, join))
+// single input stream passes through unchanged, as it arrives: each line is its
+// own row.
+func Paste(options ...Option) gloo.Command[[]byte, []byte] {
+	s := gloo.Configure(Settings{delimiter: tabDelimiter}, options...)
+	if s.isSerial {
+		return serial(joiner(s.delimiter))
+	}
+	return patterns.Map(func(line []byte) ([]byte, error) { return line, nil })
 }
 
-// delimiterFor resolves the active delimiter list: the configured value when
-// -d was supplied, otherwise the default tab.
-func delimiterFor(f flags) PasteDelimiter {
-	if f.hasDelimiter {
-		return f.delimiter
-	}
-	return tabDelimiter
-}
-
-// transform selects the row-building strategy for the active mode. Serial mode
-// reduces the whole stream to a single joined row (none for empty input);
-// parallel mode returns the lines untouched.
-func transform(isSerial pasteSerialFlag, join func([][]byte) []byte) func([][]byte) ([][]byte, error) {
-	if !isSerial {
-		return passthrough
-	}
-	return func(lines [][]byte) ([][]byte, error) {
+// serial joins the whole stream into one row, or none for an empty stream.
+func serial(join func([][]byte) []byte) gloo.Command[[]byte, []byte] {
+	return patterns.Accumulate(func(lines [][]byte) ([][]byte, error) {
 		if len(lines) == 0 {
-			return lines, nil
+			return nil, nil
 		}
 		return [][]byte{join(lines)}, nil
-	}
+	})
 }
-
-// passthrough emits each input line as its own row.
-func passthrough(lines [][]byte) ([][]byte, error) { return lines, nil }
 
 // joiner builds a row from lines, inserting the next delimiter byte from the
 // cycled list before every line after the first. An empty list joins with no
