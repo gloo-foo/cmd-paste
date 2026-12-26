@@ -1,65 +1,103 @@
+// Package command provides paste, which puts the lines of files side by side.
 package command
 
 import (
+	"context"
+
 	gloo "github.com/gloo-foo/framework"
 	"github.com/gloo-foo/framework/patterns"
 )
 
-// tabDelimiter is the default separator GNU paste places between joined lines.
+// tabDelimiter is the delimiter list if there is no [PasteDelimiter].
 const tabDelimiter PasteDelimiter = "\t"
 
-// lineIndex is the zero-based position of a line within the accumulated
-// stream; it selects which delimiter byte of the cycled list precedes it.
-type lineIndex int
-
-// Paste merges input lines according to GNU paste semantics.
+// Paste puts the lines of its columns side by side. The columns are those of
+// [PasteColumns]. Without that option, the input of the command is the only one.
 //
-// Flags:
-//   - PasteSerial (-s): join every line of the stream into a single row.
-//   - PasteDelimiter (-d): set the delimiter list cycled between joins.
-//
-// In serial mode the whole stream collapses to one row whose lines are joined
-// by the delimiter list (cycled byte by byte). In the default (parallel) mode a
-// single input stream passes through unchanged, as it arrives: each line is its
-// own row.
+//   - P1: Line N of the output is line N of each column, with a delimiter between
+//     two columns. A column that has ended is empty. The output ends with the
+//     longest column.
+//   - P2: With PasteSerial (-s), each column is one line of the output, with a
+//     delimiter between two of its lines. A column without lines is an empty line.
+//   - P3: The delimiters of the list take turns. Each line of the output starts
+//     with the first one.
+//   - P4: Each [PasteInput] column takes the next line of the input. Two of them
+//     put two adjacent lines side by side, as "paste - -" does.
+//   - P5: An error of a column is an item of the output, and the column continues
+//     after it.
+//   - P6: A line is output when it is complete. Without PasteSerial, memory does
+//     not depend on the length of the columns.
 func Paste(options ...Option) gloo.Command[[]byte, []byte] {
-	s := gloo.Configure(Settings{delimiter: tabDelimiter}, options...)
-	if s.isSerial {
-		return serial(joiner(s.delimiter))
+	s := gloo.Configure(Settings{delimiter: tabDelimiter, columns: PasteColumns{PasteInput()}}, options...)
+	delimiters, err := s.delimiter.list()
+	if err != nil {
+		return patterns.Fail[[]byte](err)
 	}
-	return patterns.Map(func(line []byte) ([]byte, error) { return line, nil })
-}
-
-// serial joins the whole stream into one row, or none for an empty stream.
-func serial(join func([][]byte) []byte) gloo.Command[[]byte, []byte] {
-	return patterns.Accumulate(func(lines [][]byte) ([][]byte, error) {
-		if len(lines) == 0 {
-			return nil, nil
-		}
-		return [][]byte{join(lines)}, nil
+	return gloo.FuncCommand[[]byte, []byte](func(ctx context.Context, input gloo.Stream[[]byte]) gloo.Stream[[]byte] {
+		return gloo.GenerateFrom(ctx, input, func(ctx context.Context, send func([]byte) bool, sendErr func(error)) {
+			columns := make([]column, len(s.columns))
+			for i, c := range s.columns {
+				columns[i] = column{lines: c.lines(ctx, input), sendErr: sendErr}
+			}
+			if s.isSerial {
+				serial(columns, delimiters, send)
+				return
+			}
+			parallel(columns, delimiters, send)
+		})
 	})
 }
 
-// joiner builds a row from lines, inserting the next delimiter byte from the
-// cycled list before every line after the first. An empty list joins with no
-// separator.
-func joiner(delimiter PasteDelimiter) func([][]byte) []byte {
-	return func(lines [][]byte) []byte {
+// parallel sends one row for each line of the longest column. The columns end when
+// the consumer stops.
+func parallel(columns []column, delimiters delimiters, send func([]byte) bool) {
+	for {
 		var row []byte
-		for i, line := range lines {
-			row = append(row, separator(delimiter, lineIndex(i))...)
-			row = append(row, line...)
+		hasLine := false
+		for i, c := range columns {
+			line, isLine := c.next()
+			hasLine = hasLine || isLine
+			row = append(append(row, delimiters.before(i)...), line...)
 		}
-		return row
+		if !hasLine {
+			return
+		}
+		send(row)
 	}
 }
 
-// separator returns the delimiter byte preceding the line at index i: nothing
-// before the first line or when the list is empty, otherwise the byte at the
-// cycled position.
-func separator(delimiter PasteDelimiter, i lineIndex) []byte {
-	if i == 0 || delimiter == "" {
-		return nil
+// serial sends one row for each column.
+func serial(columns []column, delimiters delimiters, send func([]byte) bool) {
+	for _, c := range columns {
+		send(c.row(delimiters))
 	}
-	return []byte{delimiter[(int(i)-1)%len(delimiter)]}
+}
+
+// column reads the lines of one column.
+type column struct {
+	sendErr func(error)
+	lines   gloo.Stream[[]byte]
+}
+
+// next returns the next line, or false at the end of the column.
+func (c column) next() ([]byte, bool) {
+	for item := range c.lines.Chan() {
+		if item.Error == nil {
+			return item.Value, true
+		}
+		c.sendErr(item.Error)
+	}
+	return nil, false
+}
+
+// row returns the lines of the column as one row.
+func (c column) row(delimiters delimiters) []byte {
+	var row []byte
+	for i := 0; ; i++ {
+		line, isLine := c.next()
+		if !isLine {
+			return row
+		}
+		row = append(append(row, delimiters.before(i)...), line...)
+	}
 }

@@ -13,8 +13,7 @@ import (
 // Option is one setting of [Paste].
 type Option = command.Option
 
-// Paste merges input lines according to GNU paste semantics; see the command
-// package for the flag set.
+// Paste puts the lines of its columns side by side; see the command package.
 func Paste(options ...Option) gloo.Command[[]byte, []byte] { return command.Paste(options...) }
 
 // Delimiter is the -d delimiter-list flag joined between consecutive lines.
@@ -25,3 +24,12 @@ const Serial = command.PasteSerial
 
 // default: parallel
 const NoSerial = command.PasteNoSerial
+
+// Columns is the columns, from left to right.
+type Columns = command.PasteColumns
+
+// Input returns the column that takes the lines of the input of the command.
+func Input() command.PasteColumn { return command.PasteInput() }
+
+// Source returns the column that takes the lines of source.
+func Source(source gloo.Source[[]byte]) command.PasteColumn { return command.PasteSource(source) }

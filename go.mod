@@ -3,7 +3,7 @@ module github.com/gloo-foo/cmd-paste
 go 1.26.4
 
 require (
-	github.com/gloo-foo/framework v0.3.0
+	github.com/gloo-foo/framework v0.7.0
 	github.com/gloo-foo/testable v0.1.26
 )
 

@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	gloo "github.com/gloo-foo/framework"
 	"github.com/gloo-foo/testable"
 	"github.com/gloo-foo/testable/run"
 
@@ -60,4 +61,13 @@ func TestAlias_DelimiterSetsTheSeparator(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLines(t, lines, []string{"alpha,beta,gamma"})
+}
+
+func TestAlias_ColumnsAreSideBySide(t *testing.T) {
+	source := paste.Source(gloo.SliceSource([][]byte{[]byte("1"), []byte("2")}))
+	lines, err := testable.TestLines(paste.Paste(paste.Columns{paste.Input(), source}), "a\nb\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLines(t, lines, []string{"a\t1", "b\t2"})
 }
