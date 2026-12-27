@@ -269,6 +269,9 @@ func TestPaste_DelimiterList(t *testing.T) {
 			assertion.Equal(t, strings.Join(got, "\n"), tt.want, "row")
 		})
 	}
+	got, err := testable.TestLines(command.Paste(command.PasteSerial, command.PasteDelimiter(",;:")), "a\nb\nc\nd\ne\n")
+	assertion.NoError(t, err)
+	assertion.Lines(t, got, []string{"a,b;c:d,e"})
 	for _, list := range []command.PasteDelimiter{`\`, `,\`} {
 		if _, err := testable.TestLines(command.Paste(list), "a\n"); !errors.Is(err, command.ErrDelimiter) {
 			t.Errorf("%q: got %v", list, err)
